@@ -114,6 +114,8 @@ type EnvStatusResponse struct {
 	Operation         *EnvOpSnapshot   `json:"operation,omitempty"`
 	// Tools are ax, kubectl and kind as ax will find them.
 	Tools []ToolInfo `json:"tools"`
+	// Cluster is the existing cluster Studio shows (AX_STUDIO_CONTEXT), or "".
+	Cluster string `json:"cluster,omitempty"`
 	// AXFlags says which optional flags this ax takes.
 	AXFlags AXFlags `json:"axFlags"`
 	// SetupImages are the images setup uses unless the request names others.
@@ -160,6 +162,9 @@ type localHost struct {
 // axLocalStatus runs `ax local status -o json`. ax owns the checks of the
 // host and of the cluster, so Studio and `ax local start` always agree.
 func (s *Server) axLocalStatus(ctx context.Context) (localStatus, error) {
+	if name := clusterContext(); name != "" {
+		return s.clusterStatus(ctx, name), nil
+	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	res, err := s.runner.Run(c, kube.Spec{
@@ -228,6 +233,7 @@ func (s *Server) collectEnvStatusFresh(ctx context.Context, fresh bool) EnvStatu
 
 	resp := EnvStatusResponse{
 		OS:             runtime.GOOS,
+		Cluster:        clusterContext(),
 		Arch:           runtime.GOARCH,
 		FreeDiskBytes:  diskBytes,
 		ServerImageEnv: strings.TrimSpace(os.Getenv("AX_SERVER_IMAGE")),
@@ -259,7 +265,8 @@ func (s *Server) collectEnvStatusFresh(ctx context.Context, fresh bool) EnvStatu
 		resp.ContainerRootless = local.Host.Rootless
 	}
 	engine := containerEnginePreflight(local.Host, localErr)
-	if localErr == nil && local.Host.Runtime == "" {
+	inCluster := clusterContext() != ""
+	if !inCluster && localErr == nil && local.Host.Runtime == "" {
 		// No engine is running. Say what this computer has to start one with.
 		if runtime.GOOS == "darwin" {
 			// macOS runs containers in a Linux VM that one of a few apps provides: say which are installed, and how to start one.
@@ -272,10 +279,12 @@ func (s *Server) collectEnvStatusFresh(ctx context.Context, fresh bool) EnvStatu
 			engine.Command = "sudo systemctl start docker"
 		}
 	}
-	resp.Preflight = append(resp.Preflight, engine)
+	if !inCluster { // tasks don't run in this computer's containers
+		resp.Preflight = append(resp.Preflight, engine)
+	}
 
 	// 3. Free Disk Space check.
-	if diskBytes > 0 {
+	if diskBytes > 0 && !inCluster {
 		gib := float64(diskBytes) / (1024 * 1024 * 1024)
 		switch {
 		case diskBytes < minDiskBytes:

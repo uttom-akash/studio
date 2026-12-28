@@ -474,7 +474,7 @@ function liveLayersHTML() {
     : running && L.access === 'unreachable' ? "Unknown: the cluster's API server isn't answering." : '';
   /* Each layer covers some of setup's steps (by index in LIVE_SETUP_STEPS). */
   const layers = [
-    { ic: 'box', name: 'Kubernetes (Kind)', steps: [0, 0], tech: running || stopped ? `kind · ${L.name || 'ax-local'}${running && L.access === 'no-context' ? ' · its containers run, but your kubeconfig has no context for it' : ''}` : 'Not created yet', ready: running, live: '' },
+    { ic: 'box', name: LIVE.cluster ? 'Kubernetes' : 'Kubernetes (Kind)', steps: [0, 0], tech: LIVE.cluster ? L.context : running || stopped ? `kind · ${L.name || 'ax-local'}${running && L.access === 'no-context' ? ' · its containers run, but your kubeconfig has no context for it' : ''}` : 'Not created yet', ready: running, live: '' },
     { ic: 'shield', name: 'Agent Substrate + sandbox workers', steps: [1, 2], tech: unknown || real(L.substrate) || 'Installed by setup', ready: running && liveAvailable(L.substrate), live: real(L.substrate) },
     { ic: 'server', name: 'AX control plane (ax-server + Postgres)', steps: [3, 3], tech: unknown || real(L.server) || 'Installed by setup', ready: running && liveAvailable(L.server), live: real(L.server) },
   ];
@@ -498,6 +498,7 @@ function liveLayersHTML() {
 /** AX on this computer, as Local cluster shows it: the checks, the tools, the layers, and what you can do. */
 function liveLocalPlaceHTML() {
   const L = LIVE.local;
+  if (LIVE.cluster && L) return `<div class="pl-sub">What runs here</div>${liveLayersHTML()}<p class="small sub" style="margin-top:10px">The Ansible playbook sets this cluster up and changes it.</p>`;
   if (LIVE.envError && !L) return `<div class="health-line attn" style="margin-top:10px"><span class="hd"></span>Couldn't check</div><p class="small" style="margin-top:8px;overflow-wrap:anywhere">${esc(LIVE.envError)}</p><div class="btn-row" style="margin-top:10px"><button class="btn sm" data-action="live-env-refresh">${icon('refresh', 'sm')}Check again</button></div>`;
   if (!L) return '<p class="small muted" style="margin-top:10px">Checking…</p>';
   const busy = liveOpRunning();
@@ -558,6 +559,15 @@ function liveLocalStateHTML() {
 }
 /** Local cluster: AX on this computer, what runs there and what you can do with it, and what the last command said. */
 function liveViewPlaces() {
+  if (LIVE.cluster) {
+    const html = `<div class="head-row places-head"><div><h1 tabindex="-1">Cluster</h1><p class="lede">Your machines, and how much of each is reserved by running tasks.</p></div>
+      <div class="btn-row"><button type="button" class="btn sm" data-action="live-env-refresh" data-fresh="1">${icon('refresh', 'sm')}Check again</button></div></div>
+      ${liveMachinesHTML()}
+      <section class="card place-card" style="margin-top:16px"><div class="place-top"><span class="p-icon" aria-hidden="true">${icon('server')}</span>
+        <div class="pl-head"><h2 class="h-display-sm">AX</h2><div class="pl-ctx">context <span class="mono">${esc(LIVE.cluster)}</span></div></div><div class="pl-state">${liveLocalStateHTML()}</div></div>
+        ${liveLocalPlaceHTML()}</section>`;
+    return { title: 'Cluster', crumbs: [{ label: 'Home', href: '#/' }, { label: 'Cluster' }], html, wide: true };
+  }
   const L = LIVE.local;
   const ctxLine = L && L.context ? `Kind cluster <span class="mono">${esc(L.name || 'ax-local')}</span> · context <span class="mono">${esc(L.context)}</span>` : 'Nothing set up here yet';
   const mood = liveOpRunning() ? 'working' : L && L.state === 'Running' ? (liveLocalHealth().ok ? 'idle' : 'alert') : 'wave';
@@ -582,7 +592,7 @@ function liveViewSetup(asHome) {
   const mood = settingUp ? 'working' : L.state === 'Running' ? 'done' : failed ? 'alert' : 'wave';
   let title, lede;
   if (settingUp) { title = 'Setting up AX on this computer'; lede = 'This takes a few minutes. You can leave this page: setup keeps going.'; }
-  else if (L.state === 'Running') { title = 'AX is running on this computer'; lede = 'Your tasks run here, each in its own sandbox.'; }
+  else if (L.state === 'Running') { title = LIVE.cluster ? 'AX is running on your cluster' : 'AX is running on this computer'; lede = 'Your tasks run here, each in its own sandbox.'; }
   else if (L.state === 'Stopped') { title = 'AX on this computer is stopped'; lede = 'Start it to see your tasks and run new ones.'; }
   else { title = 'Set up AX on this computer'; lede = 'Run AX tasks locally, each in its own isolated sandbox. Setup takes a few minutes.'; }
   const html = `

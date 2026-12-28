@@ -77,10 +77,11 @@ type GuestExecFunc func(ctx context.Context, atespace, taskName, kubeContext, ax
 // termShellScript is what ax ssh runs in the sandbox for a shell. It opens a
 // terminal there with util-linux script (or else Python's pty module), reports
 // it with a private OSC sequence, ESC ] 6973 ; ax-studio ; pty ; <tty> ; <pid>
-// BEL, where pid holds the terminal, and starts bash, or sh. Without either it
+// BEL, where pid holds the terminal, and starts bash, or sh. In a sandbox of the
+// distributed-agent-orchestrator it starts the agent's own shell instead. Without either it
 // reports line mode and runs sh -i on the pipes. ROWS and COLS are replaced
 // with the first size before it runs.
-const termShellScript = `inner='stty rows ROWS cols COLS 2>/dev/null; printf "\033]6973;ax-studio;pty;%s;%s\007" "$(tty)" "$PPID"; export TERM=xterm-256color COLORTERM=truecolor; if command -v bash >/dev/null 2>&1; then exec bash -i; fi; exec sh -i'
+const termShellScript = `inner='stty rows ROWS cols COLS 2>/dev/null; printf "\033]6973;ax-studio;pty;%s;%s\007" "$(tty)" "$PPID"; export TERM=xterm-256color COLORTERM=truecolor; if [ -x /workspace/bin/agent-shell ]; then exec setpriv --reuid 1000 --regid 1000 --clear-groups bash -c ". /workspace/env.sh; exec /workspace/bin/agent-shell"; fi; if command -v bash >/dev/null 2>&1; then exec bash -i; fi; exec sh -i'
 case "$(script -V 2>/dev/null)" in
 *util-linux*) script -qfec "$inner" /dev/null; exit $? ;;
 esac

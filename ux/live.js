@@ -142,7 +142,7 @@ function liveRouteTask() { const r = parseRoute(); return r.parts[0] === 'task' 
 function liveSnapshot() {
   const cur = liveRouteTask();
   return JSON.stringify([LIVE.phase, LIVE.tasks.map((t) => [t.name, t.state, t.goal, t.created]), LIVE.error, LIVE.contexts, LIVE.envError, LIVE.local, LIVE.checks, LIVE.tools,
-    LIVE.context, LIVE.busy, LIVE.loaded, LIVE.axError, LIVE.op && [LIVE.op.id, LIVE.op.status], cur && LIVE.detail[cur], cur && LIVE.gateways]);
+    LIVE.context, LIVE.machines, LIVE.places, LIVE.placesError, LIVE.busy, LIVE.loaded, LIVE.axError, LIVE.op && [LIVE.op.id, LIVE.op.status], cur && LIVE.detail[cur], cur && LIVE.gateways]);
 }
 async function liveStart() {
   if (!LIVE.on || LIVE.started) return;
@@ -199,6 +199,7 @@ async function liveLoadEnv(fresh) {
     LIVE.envError = '';
     LIVE.checks = env.preflight || [];
     LIVE.tools = env.tools || [];
+    LIVE.cluster = env.cluster || '';
     LIVE.axFlags = env.axFlags || {};
     LIVE.canStartLocal = !!env.canStartLocal;
     LIVE.local = { name: l.name || '', state: l.state || 'NotFound', context: l.kubeContext && l.kubeContext !== 'N/A' ? l.kubeContext : '', substrate: l.substrateStatus || '', server: l.axStatus || '', access: l.access || 'ok' };
@@ -246,6 +247,28 @@ async function liveLoadGateway(name) {
   }
   if (ctx === LIVE.context) LIVE.gateways[name] = entry;
 }
+/** An existing cluster's machines and where each task is. Tasks still show when this can't be read. */
+async function liveLoadMachines() {
+  if (!LIVE.cluster) return;
+  try {
+    const c = await studioApi.cluster(LIVE.atespace);
+    LIVE.machines = c.machines || []; LIVE.places = c.tasks || {}; LIVE.placesError = '';
+  } catch (e) { LIVE.machines = []; LIVE.places = {}; LIVE.placesError = e.message; }
+}
+function liveMachineText(name) {
+  if (LIVE.placesError) return 'Unknown';
+  const p = (LIVE.places || {})[name];
+  if (!p || !p.machine) return 'None';
+  return p.live ? p.machine : `${p.machine} (paused)`;
+}
+function liveMachinesHTML() {
+  if (!LIVE.cluster) return '';
+  if (LIVE.placesError) return `<div class="callout warn" style="margin-top:12px">${icon('alert')}<div>Couldn't read the machines. <span class="muted">${esc(LIVE.placesError)}</span></div></div>`;
+  const gib = (b) => (b / 1073741824).toFixed(1);
+  const rows = (LIVE.machines || []).map((m) => `<tr><td class="mono">${esc(m.name)}</td><td>${m.ready ? `<span class="chip done">${icon('checkCircle')}Ready</span>` : `<span class="chip waiting">${icon('alert')}Unavailable</span>`}</td><td class="mono">${esc(m.chip || '?')}</td><td class="tnum">${m.tasks}</td><td class="tnum">${m.cpuUsed / 1000} of ${m.cpuTotal / 1000}</td><td class="tnum">${gib(m.memUsed)} of ${gib(m.memTotal)} GiB</td></tr>`).join('');
+  return `<section class="card card-pad" id="live-machines" style="margin-top:16px"><h2 class="panel-title">Machines</h2>
+    <div style="overflow-x:auto"><table class="table"><thead><tr><th>Machine</th><th>State</th><th>Chip</th><th>Tasks</th><th>CPU reserved</th><th>Memory reserved</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">Reading the machines…</td></tr>'}</tbody></table></div></section>`;
+}
 async function liveRefresh(force) {
   if (LIVE.phase !== 'ready' || (LIVE.loading && !force)) return;
   LIVE.loading = true;
@@ -263,6 +286,7 @@ async function liveRefresh(force) {
         const r = await studioApi.tasks(ctx, LIVE.atespace);
         if (ctx !== LIVE.context) return; // you picked another cluster while this was on its way
         LIVE.tasks = (r.tasks || []).map(liveTask);
+        await liveLoadMachines();
         LIVE.error = ''; LIVE.errorCode = ''; LIVE.failedAt = 0;
         if (typeof liveNotifyNeeds === 'function') liveNotifyNeeds();
       } catch (e) {
@@ -884,6 +908,7 @@ function liveAxoMood(stateName) {
 /* ---------- Small pieces ---------- */
 function liveChip(s) { const d = liveState(s); return `<span class="chip ${d.chip}" title="AX state: ${esc(s)}">${icon(d.icon)}${d.label}</span>`; }
 function liveIsLocal(context) {
+  if (LIVE.cluster) return false;
   if (!context) return false;
   if (LIVE.local && LIVE.local.context && LIVE.local.context === context) return true;
   const c = LIVE.contexts.find((x) => x.name === context);
@@ -969,7 +994,7 @@ function liveTasksMatching(all) {
     const tpl = liveTaskTemplate(spec);
     const ws = (spec.workspace && spec.workspace.name) || '';
     const img = (spec.profile && spec.profile.image) || '';
-    return `${t.goal} ${t.name} ${tpl.name} ${img} ${ws} ${t.state} ${liveState(t.state).label}`.toLowerCase().includes(q);
+    return `${t.goal} ${t.name} ${t.session} ${tpl.name} ${img} ${ws} ${t.state} ${liveState(t.state).label}`.toLowerCase().includes(q);
   });
 }
 /** What you can do with a task from its row: Suspend or Resume, open a shell, read its logs, delete it. */
@@ -1002,13 +1027,14 @@ function liveTasksTableHTML(all, opts) {
     return `<tr id="live-trow-${esc(t.name)}">
       <td class="tk-title"><a href="#/task/${encodeURIComponent(t.name)}" class="mono">${esc(t.name)}</a>${goal || turn || t.atespace !== 'default' ? `<div class="xsmall muted tk-goal">${esc(goal)}${turn ? `${goal ? ' · ' : ''}${turn}` : ''}${t.atespace !== 'default' ? ` · ${esc(t.atespace)}` : ''}</div>` : ''}</td>
       <td>${busy ? `<span class="chip stopping">${icon('loader')}${LIVE_VERBS[busy].doing}</span>` : liveChip(t.state)}</td>
+      ${LIVE.cluster ? `<td class="mono">${esc(liveMachineText(t.name))}</td>` : ''}
       <td class="tk-img"><span class="tk-agent" title="${esc((spec.profile && spec.profile.image) || 'No image')}">${tpl.tile}<span class="tk-img-name">${esc(tpl.name)}</span></span></td>
       <td class="tk-ws">${ws ? `<span class="mono">${esc(ws)}</span>` : '<span class="muted">None</span>'}</td>
       <td class="tk-res tnum">${lim ? esc(lim) : '<span class="muted">Default</span>'}</td>
       <td class="tk-created muted">${age ? `${esc(age)} ago` : 'Just now'}</td>
       <td class="tk-act">${liveRowActionsHTML(t)}</td></tr>`;
   }).join('');
-  return `<table class="table tasks-table"><thead><tr><th>Task</th><th>State</th><th class="tk-img">Image</th><th class="tk-ws">Workspace</th><th class="tk-res">Resources</th><th class="tk-created">Created</th><th class="tk-act"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="table tasks-table"><thead><tr><th>Task</th><th>State</th>${LIVE.cluster ? '<th>Machine</th>' : ''}<th class="tk-img">Image</th><th class="tk-ws">Workspace</th><th class="tk-res">Resources</th><th class="tk-created">Created</th><th class="tk-act"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 /** A first task that always works: AX's runner image, a shell that waits, with debug on so Terminal can open a shell
     in it. */
@@ -1064,8 +1090,8 @@ function liveViewHome() {
   if (LIVE.loaded && !all.length && !LIVE.error) {
     const html = `
       <div class="head-row tasks-head"><div class="cuj-head">${axo(mood, { decorative: true, id: 'home-axo' })}<div class="cuj-head-copy">
-          <div class="live-list-head" style="margin-top:0"><h1 tabindex="-1" id="live-home-title" style="margin-right:0">AX is running on this computer</h1>${liveListMetaHTML()}</div>
-          <p class="lede" id="live-summary">Your local cluster is ready. Start a task to run an agent or open an interactive shell in its own sandbox.</p></div></div></div>
+          <div class="live-list-head" style="margin-top:0"><h1 tabindex="-1" id="live-home-title" style="margin-right:0">AX is running on ${LIVE.cluster ? 'your cluster' : 'this computer'}</h1>${liveListMetaHTML()}</div>
+          <p class="lede" id="live-summary">Your cluster is ready. Start a task to run an agent or open an interactive shell in its own sandbox.</p></div></div></div>
       <div class="home-zero-grid" id="live-empty">
         <section class="card home-start-card featured">
           <div class="hsc-ic" aria-hidden="true">${icon('plus', 'sm')}</div>
@@ -1088,7 +1114,7 @@ function liveViewHome() {
   }
   const lede = !LIVE.loaded ? 'Loading your tasks…'
     : LIVE.error ? `${LIVE_ERROR_WORDS[kind].summary}${all.length ? ' This is the last list it got.' : ''}`
-      : `${plural(all.length, 'task')} on this computer. ${active ? `${plural(active, 'sandbox', 'sandboxes')} running.` : 'No sandboxes running right now.'}`;
+      : `${plural(all.length, 'task')} on ${LIVE.cluster ? 'your cluster' : 'this computer'}. ${active ? `${plural(active, 'sandbox', 'sandboxes')} running.` : 'No sandboxes running right now.'}`;
   const stats = all.length ? `<div class="home-stats" aria-label="Summary">
     <button type="button" class="card home-stat" data-action="live-home-filter" data-v="running"><span class="hs-label">Running</span><span class="hs-num tnum">${count(1)}</span></button>
     <button type="button" class="card home-stat${count(0) ? ' attn' : ''}" data-action="live-home-filter" data-v="needs"><span class="hs-label">Needs you</span><span class="hs-num tnum">${count(0)}</span></button>
@@ -1122,8 +1148,8 @@ function liveViewTasks(rawTab) {
   const kind = liveErrorKind();
   const lede = !LIVE.loaded ? 'Loading your tasks…'
     : LIVE.error ? `${LIVE_ERROR_WORDS[kind].summary}${all.length ? ' This is the last list it got.' : ''}`
-      : all.length ? `${plural(all.length, 'task')} on this computer. ${active ? `${plural(active, 'sandbox', 'sandboxes')} running.` : 'No sandboxes running right now.'}`
-        : 'No tasks on this computer yet.';
+      : all.length ? `${plural(all.length, 'task')} on ${LIVE.cluster ? 'your cluster' : 'this computer'}. ${active ? `${plural(active, 'sandbox', 'sandboxes')} running.` : 'No sandboxes running right now.'}`
+        : 'No tasks yet.';
   const mood = LIVE.error ? 'alert' : count(0) ? 'wave' : active ? 'working' : 'idle';
   const tabs = `<div class="tabs-bar tasks-tabs">
     <div class="seg task-tabs" role="tablist" aria-label="Tasks sections">
@@ -1138,7 +1164,7 @@ function liveViewTasks(rawTab) {
     const table = all.length ? `
       <div class="tasks-tools">
         <label class="sr-only" for="live-tasks-q">Search tasks</label>
-        <span class="tasks-search">${icon('search', 'sm')}<input class="input" id="live-tasks-q" type="search" placeholder="Search by name, goal, image or workspace" autocomplete="off" value="${esc(f.q)}"></span>
+        <span class="tasks-search">${icon('search', 'sm')}<input class="input" id="live-tasks-q" type="search" placeholder="Search by name, goal, session ID, image or workspace" autocomplete="off" value="${esc(f.q)}"></span>
         <div class="seg" role="group" aria-label="Filter by state">${LIVE_TASK_FILTERS.map(([k, l, r]) => `<button type="button" data-action="live-tasks-filter" data-v="${k}" aria-pressed="${f.status === k}">${l}<span class="seg-n tnum">${count(r)}</span></button>`).join('')}</div>
       </div>
       <p class="sr-only" id="live-tasks-count" role="status"></p>
@@ -1338,7 +1364,7 @@ function liveTaskSideHTML(name, t, stateName, spec, status, busy) {
     </section>`;
   const limits = liveLimitsText(spec);
   const where = `<div class="card card-pad" id="live-where-card"><h2 class="panel-title">Where it runs</h2>
-      <div class="where"><div><b>On this computer</b><span>In its own sandbox on ${esc(LIVE.context || 'ax-local')}</span></div></div>
+      <div class="where" id="live-machine"><div><b>${LIVE.cluster ? esc(liveMachineText(name)) : 'On this computer'}</b><span>In its own sandbox on ${esc(LIVE.context || 'ax-local')}</span></div></div>
       <dl class="kv xsmall" style="margin-top:12px">${spec.profile && spec.profile.image ? `<dt>Image</dt><dd><span class="img-short"><span class="mono" title="${esc(spec.profile.image)}">${esc(typeof liveImageShort === 'function' ? liveImageShort(spec.profile.image) : spec.profile.image)}</span><button class="btn ghost sm icon" data-action="copy" data-text="${esc(spec.profile.image)}" aria-label="Copy the image address">${icon('copy', 'sm')}</button></span></dd>` : ''}${limits ? `<dt>Limits</dt><dd>${esc(limits)}</dd>` : ''}</dl>
     </div>`;
   const gw = spec.gateway && spec.gateway.name;
@@ -1437,13 +1463,14 @@ function liveFootStatus() {
   const opHere = liveOpRunning() && liveOpIsLocal(op);
   const setup = opHere || !LIVE.context || liveLocalDown();
   const bad = LIVE.phase !== 'ready' || !!LIVE.error || setup;
-  const title = LIVE.phase === 'offline' ? 'Not connected' : 'This computer';
+  const title = LIVE.phase === 'offline' ? 'Not connected' : LIVE.cluster || 'This computer';
   const sub = LIVE.phase === 'starting' ? 'Connecting…' : LIVE.phase === 'offline' ? "AX Studio isn't answering"
     : opHere ? `${typeof liveOpShort === 'function' ? liveOpShort(op) : 'Working'}…` : !LIVE.context ? 'AX is not set up' : liveLocalDown() ? (LIVE.local.state === 'Stopped' ? 'AX is stopped' : 'AX is not set up')
       : LIVE.error ? LIVE_ERROR_WORDS[liveErrorKind()].foot : `Connected · ${plural(LIVE.tasks.filter((t) => liveState(t.state).active).length, 'running', 'running')}`;
   return { bad, title, sub };
 }
 function liveChrome(top) {
+  const nav = LIVE.cluster && $('#nav-places .label'); if (nav) nav.textContent = 'Cluster';
   $$('.nav a[data-nav]').forEach((a) => { if (a.dataset.nav === top) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const app = $('.app.live');
   if (app && app.classList && typeof liveCompact === 'function') app.classList.toggle('live-compact', liveCompact());
@@ -1504,7 +1531,7 @@ function liveRender(opts) {
   else if (r.parts[0] === 'tasks') { v = liveViewTasks(r.parts[1]); top = 'tasks'; }
   else if (r.parts[0] === 'task') { v = liveViewTask(decodeURIComponent(r.parts[1] || ''), r.parts[2]); top = 'tasks'; }
   else if (r.parts[0] === 'places') { v = liveViewPlaces(); top = 'places'; }
-  else if (r.parts[0] === 'setup') { v = liveViewSetup(false); top = 'places'; }
+  else if (r.parts[0] === 'setup') { v = LIVE.cluster ? liveViewPlaces() : liveViewSetup(false); top = 'places'; }
   else if (r.parts[0] === 'new') { v = liveViewNew(); top = ''; }
   else if (r.parts[0] === 'settings') { v = liveViewSettings(r.parts[1]); top = 'settings'; }
   else { v = liveViewNotYet(r.parts[0]); top = ''; }
@@ -1573,7 +1600,7 @@ function livePaletteItems() {
     { group: 'Go to', label: 'New task', icon: 'plus', cli: liveCmd(['apply', '-f', 'task.yaml']), run: go('#/new'), keys: 'N' },
     { group: 'Go to', label: 'Tasks', icon: 'layers', cli: liveCmd(['get', 'tasks']), run: go('#/tasks') },
     { group: 'Go to', label: 'Workspaces and Gateways', icon: 'folder', cli: liveCmd(['get', 'workspaces']), run: go('#/tasks/resources') },
-    { group: 'Go to', label: 'Local cluster', icon: 'server', cli: 'ax local status', run: go('#/places') },
+    { group: 'Go to', label: LIVE.cluster ? 'Cluster' : 'Local cluster', icon: 'server', cli: 'ax local status', run: go('#/places') },
     { group: 'Go to', label: 'Settings', icon: 'sliders', cli: '', run: go('#/settings') },
   );
   if (r.parts[0] === 'task' && r.parts[1]) {

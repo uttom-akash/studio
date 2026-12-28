@@ -143,6 +143,8 @@ const studioApi = {
   /** This computer: its checks and tools, AX on it, the images setup uses, and any setup in progress. fresh asks for
       the tools' versions again. */
   env: (fresh) => studioGet('/api/env/status' + (fresh ? '?fresh=1' : '')),
+  /** The machines of an existing cluster, and which one each task is on. */
+  cluster: (atespace) => studioGet('/api/cluster' + studioQuery({ atespace })),
   /** Interrupts the setup, start, update, stop or remove that runs. */
   envCancel: () => studioPost('/api/env/cancel', {}),
   /** Sets up or starts AX on this computer (ax local start). Progress comes as "envOp" and "streamLine" events. */
