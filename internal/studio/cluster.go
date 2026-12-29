@@ -127,6 +127,9 @@ func parseMachines(raw []byte) ([]Machine, error) {
 	return out, nil
 }
 
+// machineLabel is the worker pool label that names a pool's one machine.
+const machineLabel = "machine"
+
 func parsePlacements(raw []byte) (map[string]Placement, error) {
 	var doc struct {
 		Actors []struct {
@@ -139,6 +142,9 @@ func parsePlacements(raw []byte) (map[string]Placement, error) {
 					NodeName string `json:"nodeName"`
 				} `json:"workerAssignment"`
 			} `json:"status"`
+			WorkerSelector struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"workerSelector"`
 		} `json:"actors"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -147,6 +153,11 @@ func parsePlacements(raw []byte) (map[string]Placement, error) {
 	out := map[string]Placement{}
 	for _, a := range doc.Actors {
 		p := Placement{Machine: a.Status.AssignedNode}
+		// Substrate forgets the node of a suspended actor. One that is kept on a
+		// machine by its worker selector still says which machine holds it.
+		if p.Machine == "" {
+			p.Machine = a.WorkerSelector.MatchLabels[machineLabel]
+		}
 		if w := a.Status.WorkerAssignment; w != nil && w.NodeName != "" {
 			p = Placement{Machine: w.NodeName, Live: true}
 		}

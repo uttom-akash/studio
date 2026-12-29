@@ -41,11 +41,12 @@ func TestParsePlacements(t *testing.T) {
 	got, err := parsePlacements([]byte(`{"actors":[
 	 {"metadata":{"name":"run"},"status":{"assignedNode":"a","workerAssignment":{"nodeName":"a"}}},
 	 {"metadata":{"name":"paused"},"status":{"assignedNode":"b"}},
+	 {"metadata":{"name":"suspended"},"status":{},"workerSelector":{"matchLabels":{"machine":"c"}}},
 	 {"metadata":{"name":"stored"},"status":{}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]Placement{"run": {"a", true}, "paused": {"b", false}, "stored": {}} {
+	for name, want := range map[string]Placement{"run": {"a", true}, "paused": {"b", false}, "suspended": {"c", false}, "stored": {}} {
 		if got[name] != want {
 			t.Errorf("%s: got %+v, want %+v", name, got[name], want)
 		}
