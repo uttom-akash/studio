@@ -582,7 +582,7 @@ function makeContext(B, env) {
     ctx.window.AX_STUDIO = null;                        // what the env.js in this folder sets
   }
   vm.createContext(ctx);
-  const files = ['core.js', 'mascot.js', 'overlays.js', 'api.js', 'live.js', 'live-env.js', 'live-new.js', 'live-logs.js', 'live-resources.js', 'live-nav.js', 'live-settings.js', 'app.js'];
+  const files = ['core.js', 'mascot.js', 'overlays.js', 'api.js', 'live.js', 'live-env.js', 'live-new.js', 'live-logs.js', 'live-resources.js', 'live-nav.js', 'live-metrics.js', 'live-settings.js', 'app.js'];
   vm.runInContext(files.map((f) => fs.readFileSync(dir + '/' + f, 'utf8')).join('\n;\n') + `
 ;globalThis.__api = { state, render, ACTIONS, STUDIO, LIVE, liveOn, liveState, liveStateName, liveTask, liveAge, liveShellHTML, liveRefresh, liveTaskAction, liveConnect,
   liveCmd, liveViewHome, liveViewTasks, liveSampleTask, liveViewTask, liveViewPlaces, liveViewSetup, liveViewNotYet, liveViewNew, liveNewYAML, liveNewIssues, liveNewRun, liveDraftName,
@@ -2152,6 +2152,35 @@ const fire = async (el, type, ev) => { for (const fn of el.on[type] || []) await
     M.workspaces = M.workspaces.concat([{ kind: 'Workspace', metadata: { name: 'ws-brand-new', atespace: 'default' }, status: { phase: 'Ready' } }]);
     await m.api.liveLoadResources();
     need(main(m), ['ws-brand-new']);
+  });
+  await check('a Grafana in a frame: only with AX_STUDIO_GRAFANA, a task gets a Metrics tab and the dashboard is told which task', async () => {
+    /* Without the setting there is no tab, and asking for it shows Activity. */
+    const M0 = makeBackend();
+    const m0 = makeContext(M0);
+    await settle();
+    await go(m0, '#/task/fix-flaky-tests/metrics');
+    if (main(m0).includes('Metrics') || main(m0).includes('<iframe')) throw new Error('a Metrics tab without a Grafana');
+    need(main(m0), ['id="panel-activity"']);
+    /* With it: the tab, and a frame on the task dashboard with the task as variables, from when it was created. */
+    const M = makeBackend();
+    M.env.grafana = { url: 'http://mac.example:3000', machines: 'ax-machines', task: 'ax-task' };
+    const m = makeContext(M);
+    await settle();
+    await go(m, '#/task/fix-flaky-tests/metrics');
+    const h = main(m);
+    need(h, ['href="#/task/fix-flaky-tests/metrics" aria-selected="true"', 'id="panel-metrics"', '<iframe id="graf-task"',
+      'src="http://mac.example:3000/d/ax-task?kiosk&amp;theme=light&amp;from=', '&amp;to=now&amp;refresh=30s&amp;var-task=fix-flaky-tests&amp;var-atespace=default',
+      'sandbox="allow-scripts allow-same-origin allow-forms allow-popups"', 'referrerpolicy="no-referrer"', 'Open in Grafana</a>']);
+    const from = /from=(\d+)&amp;to=now/.exec(h);
+    if (!from || !(Number(from[1]) > 1e12)) throw new Error('the time range does not start when the task was created');
+    /* The address doesn't change between refreshes, so a background patch leaves the frame alone. */
+    await m.api.liveRefresh(true); await settle();
+    const again = /<iframe id="graf-task"[^>]*src="([^"]*)"/.exec(main(m));
+    if (!again || again[1] !== /<iframe id="graf-task"[^>]*src="([^"]*)"/.exec(h)[1]) throw new Error('the frame address changed on a refresh');
+    /* A value that could break out of the address or the page is escaped. */
+    m.api.LIVE.grafana = { url: 'http://mac.example:3000', machines: 'ax-machines', task: 'a"><b' };
+    await go(m, '#/task/fix-flaky-tests/metrics');
+    if (main(m).includes('a"><b')) throw new Error('a dashboard UID went into the page unescaped');
   });
 
   console.log(fails ? `\n${fails} FAILED of ${n}` : `\nALL OK (${n} checks)`);

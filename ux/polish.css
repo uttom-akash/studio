@@ -280,6 +280,9 @@ html { scrollbar-gutter: stable; scroll-padding-top: 72px; }   /* no sideways sh
 /* Task tabs swap only the panel. The floor stops the page from collapsing (and jumping) when a panel is short. */
 .task-panel { min-height: 620px; display: flow-root; }   /* flow-root: a child's margin can't leak out and nudge the panel */
 .task-panel > :first-child { margin-top: 0; }
+/* A Grafana dashboard in a frame (AX_STUDIO_GRAFANA): the Cluster page's Machine use, and a task's Metrics tab. */
+.graf-frame { display: block; width: 100%; height: 600px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 12px; background: transparent; }
+.graf-foot { margin: 8px 2px 0; overflow-wrap: anywhere; }
 .changes { grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
 /* Hairline sections (task inspector, Home rail, Settings, Places) are dividers, not cards: square ends. */
 .side > .card, .set-section > .card, .place-card.card { border-radius: 0; box-shadow: none; }

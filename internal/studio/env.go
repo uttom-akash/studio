@@ -116,6 +116,8 @@ type EnvStatusResponse struct {
 	Tools []ToolInfo `json:"tools"`
 	// Cluster is the existing cluster Studio shows (AX_STUDIO_CONTEXT), or "".
 	Cluster string `json:"cluster,omitempty"`
+	// Grafana is where the framed dashboards are (AX_STUDIO_GRAFANA), or nil.
+	Grafana *Grafana `json:"grafana,omitempty"`
 	// AXFlags says which optional flags this ax takes.
 	AXFlags AXFlags `json:"axFlags"`
 	// SetupImages are the images setup uses unless the request names others.
@@ -234,6 +236,7 @@ func (s *Server) collectEnvStatusFresh(ctx context.Context, fresh bool) EnvStatu
 	resp := EnvStatusResponse{
 		OS:             runtime.GOOS,
 		Cluster:        clusterContext(),
+		Grafana:        s.grafana,
 		Arch:           runtime.GOARCH,
 		FreeDiskBytes:  diskBytes,
 		ServerImageEnv: strings.TrimSpace(os.Getenv("AX_SERVER_IMAGE")),

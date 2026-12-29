@@ -200,6 +200,7 @@ async function liveLoadEnv(fresh) {
     LIVE.checks = env.preflight || [];
     LIVE.tools = env.tools || [];
     LIVE.cluster = env.cluster || '';
+    LIVE.grafana = env.grafana && env.grafana.url ? env.grafana : null;
     LIVE.axFlags = env.axFlags || {};
     LIVE.canStartLocal = !!env.canStartLocal;
     LIVE.local = { name: l.name || '', state: l.state || 'NotFound', context: l.kubeContext && l.kubeContext !== 'N/A' ? l.kubeContext : '', substrate: l.substrateStatus || '', server: l.axStatus || '', access: l.access || 'ok' };
@@ -1390,7 +1391,8 @@ function liveViewTask(name, tab) {
   const busy = LIVE.busy[name];
   const tpl = liveTaskTemplate(spec);
   /* Every task has a Terminal tab: one that can't have a shell says why. */
-  const tabs = LIVE_TASK_TABS;
+  /* With a Grafana to show (AX_STUDIO_GRAFANA), Metrics sits before YAML. */
+  const tabs = LIVE.grafana ? LIVE_TASK_TABS.slice(0, 3).concat([['metrics', 'Metrics']], LIVE_TASK_TABS.slice(3)) : LIVE_TASK_TABS;
   tab = tabs.some(([k]) => k === tab) ? tab : 'activity';
   /* The logs are read as the page opens too, so the Logs tab and the Next card can say when the agent logged an error. */
   if (typeof liveLogsWanted === 'function') liveLogsWanted(name);
@@ -1400,7 +1402,8 @@ function liveViewTask(name, tab) {
   const panel = tab === 'logs' ? liveLogsHTML(name, t, stateName)
     : tab === 'terminal' ? liveTermHTML(name, t, stateName)
       : tab === 'file' ? liveTaskFileHTML(name, det)
-        : liveActivityHTML(name, t, stateName, spec, status, meta, tpl, events);
+        : tab === 'metrics' ? liveTaskMetricsHTML(name, t)
+          : liveActivityHTML(name, t, stateName, spec, status, meta, tpl, events);
   const html = `
     <div id="task-head">${liveTaskHeadHTML(name, t, stateName, spec, meta, tpl, busy)}</div>
     ${det && det.error && !det.missing ? liveProblemHTML(`Couldn't read ${esc(name)}`, det.error, liveCmd(['get', 'task', name])) : ''}
@@ -1410,7 +1413,7 @@ function liveViewTask(name, tab) {
           <div class="seg task-tabs" role="tablist" aria-label="Task views">
             ${tabs.map(([k, l]) => `<a role="tab" id="tab-${k}" href="#/task/${encodeURIComponent(name)}${k === 'activity' ? '' : '/' + k}" aria-selected="${tab === k}"${tab === k ? ` aria-controls="panel-${k}"` : ''} tabindex="${tab === k ? 0 : -1}">${l}${k === 'logs' ? `<span class="tab-dot" id="dot-logs" ${logErr ? '' : 'hidden'}><span class="sr-only">, has an error</span></span>` : ''}</a>`).join('')}
           </div>
-          <div class="tabs-tools"><span class="xsmall muted tt-meta">${tab === 'logs' ? 'From the Agent Substrate worker' : `${plural(events.length, 'event')} · recorded by AX`}</span></div>
+          <div class="tabs-tools"><span class="xsmall muted tt-meta">${tab === 'logs' ? 'From the Agent Substrate worker' : tab === 'metrics' ? 'From Grafana' : `${plural(events.length, 'event')} · recorded by AX`}</span></div>
         </div>
         <div role="tabpanel" class="task-panel" id="panel-${tab}" aria-labelledby="tab-${tab}" tabindex="0">${panel}</div>
       </div>

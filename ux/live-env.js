@@ -563,6 +563,7 @@ function liveViewPlaces() {
     const html = `<div class="head-row places-head"><div><h1 tabindex="-1">Cluster</h1><p class="lede">Your machines, and how much of each is reserved by running tasks.</p></div>
       <div class="btn-row"><button type="button" class="btn sm" data-action="live-env-refresh" data-fresh="1">${icon('refresh', 'sm')}Check again</button></div></div>
       ${liveMachinesHTML()}
+      ${liveMachineMetricsHTML()}
       <section class="card place-card" style="margin-top:16px"><div class="place-top"><span class="p-icon" aria-hidden="true">${icon('server')}</span>
         <div class="pl-head"><h2 class="h-display-sm">AX</h2><div class="pl-ctx">context <span class="mono">${esc(LIVE.cluster)}</span></div></div><div class="pl-state">${liveLocalStateHTML()}</div></div>
         ${liveLocalPlaceHTML()}</section>`;

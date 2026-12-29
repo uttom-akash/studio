@@ -87,6 +87,7 @@ type Server struct {
 	onListening    func(string)
 	onShutdown     func()
 	hub            *Hub
+	grafana        *Grafana
 	sessionToken   string
 	csrfToken      string
 	sessionExpires time.Time
@@ -175,6 +176,11 @@ func NewServer(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("generating CSRF secret: %w", err)
 	}
 
+	grafana, err := grafanaFromEnv()
+	if err != nil {
+		return nil, err
+	}
+
 	shutCtx, shutCancel := context.WithCancel(context.Background())
 
 	version := strings.TrimSpace(opts.Version)
@@ -194,6 +200,7 @@ func NewServer(opts Options) (*Server, error) {
 		onListening:    opts.OnListening,
 		onShutdown:     opts.OnShutdown,
 		hub:            NewHub(),
+		grafana:        grafana,
 		sessionToken:   sessTok,
 		csrfToken:      csrfTok,
 		sessionExpires: time.Now().Add(sessionTTL),
@@ -271,7 +278,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/", s.serveUX())
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setSecurityHeaders(w, strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" || r.URL.Path == "/env.js")
+		setSecurityHeaders(w, s.grafana.frameSource(), strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" || r.URL.Path == "/env.js")
 
 		// Strict HTTP method allow-list (GET, HEAD, and POST only).
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
@@ -356,11 +363,13 @@ func (s *Server) gracefulCleanup() {
 	}
 }
 
-func setSecurityHeaders(w http.ResponseWriter, noStore bool) {
+// setSecurityHeaders sets the page's limits. frameSrc is what the page may put
+// in a frame: 'none', or the Grafana that AX_STUDIO_GRAFANA names.
+func setSecurityHeaders(w http.ResponseWriter, frameSrc string, noStore bool) {
 	// TODO(security): `style-src 'self' 'unsafe-inline'` is required for React
 	// component `style={{...}}` attributes and @xterm/xterm viewport sizing;
 	// `script-src 'self'` strictly blocks all inline scripts and eval.
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src "+frameSrc+"; frame-ancestors 'none'; base-uri 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
